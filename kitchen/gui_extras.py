@@ -70,8 +70,9 @@ def apply_theme(app, mode: str):
     style.map("Treeview", background=[("selected", pal["select_bg"])],
               foreground=[("selected", pal["select_fg"])])
     style.configure("Treeview.Heading", background=pal["head_bg"], foreground=pal["fg"])
+    style.configure("TEntry", fieldbackground=pal["surface"], foreground=pal["fg"],
+                    insertcolor=pal["fg"])
     if mode == "dark":
-        style.configure("TEntry", fieldbackground=pal["surface"], foreground=pal["fg"])
         style.configure("TButton", background=pal["head_bg"], foreground=pal["fg"])
     style.configure("Accent.TButton", font=("Segoe UI", 10, "bold"))
     style.configure("Title.TLabel", font=("Segoe UI", 11, "bold"))

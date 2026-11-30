@@ -1,0 +1,1 @@
+FAIL - KitchenError: No valid Huawei UPDATE.APP entries found

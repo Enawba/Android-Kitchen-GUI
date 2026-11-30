@@ -1,0 +1,19 @@
+ts	id	event	commit	hash	note	result
+2026-11-30T19:50:40Z	f2fs-read	add	0633628	4e3b431ad2327576	F2fsReader reads inline/block files and xattrs matching written bytes	unchecked
+2026-11-30T19:50:40Z	delta-ota	add	0633628	ae9e03df8afcba78	Payload delta ops reconstruct target partition byte-for-byte	unchecked
+2026-11-30T19:50:40Z	boot-avb	add	0633628	fabb2e2b436fefbd	inspect_boot_image bounds-checks headers and unpacks sections safely	unchecked
+2026-11-30T19:50:40Z	ws-diff	add	0633628	9f849b95d5f630c8	diff_workspaces partitions APK and prop changes accurately	unchecked
+2026-11-30T19:50:41Z	magisk-zip	add	0633628	44c7b4588748f3e9	build_magisk_module writes valid module.prop and sanitized paths	unchecked
+2026-11-30T19:50:41Z	vendor-fmt	add	0633628	4900a10146166555	UPDATE.APP unpacks cleanly and encrypted ozip/ofp raises KitchenError	unchecked
+2026-11-30T19:50:49Z	f2fs-read	run	0633628	4e3b431ad2327576	exit 0, 0.3 s	holds
+2026-11-30T19:50:49Z	delta-ota	run	0633628	ae9e03df8afcba78	exit 0, 0.3 s	holds
+2026-11-30T19:50:49Z	boot-avb	run	0633628	fabb2e2b436fefbd	exit 0, 0.3 s	holds
+2026-11-30T19:50:49Z	ws-diff	run	0633628	9f849b95d5f630c8	exit 0, 0.3 s	holds
+2026-11-30T19:50:50Z	magisk-zip	run	0633628	44c7b4588748f3e9	exit 0, 0.3 s	holds
+2026-11-30T19:50:50Z	vendor-fmt	run	0633628	4900a10146166555	exit 0, 0.3 s	holds
+2026-11-30T19:51:05Z	f2fs-read	run	0633628	4e3b431ad2327576	exit 0, 0.3 s	holds
+2026-11-30T19:51:05Z	delta-ota	run	0633628	ae9e03df8afcba78	exit 0, 0.3 s	holds
+2026-11-30T19:51:05Z	boot-avb	run	0633628	fabb2e2b436fefbd	exit 0, 0.2 s	holds
+2026-11-30T19:51:05Z	ws-diff	run	0633628	9f849b95d5f630c8	exit 0, 0.3 s	holds
+2026-11-30T19:51:06Z	magisk-zip	run	0633628	44c7b4588748f3e9	exit 0, 0.3 s	holds
+2026-11-30T19:51:06Z	vendor-fmt	run	0633628	4900a10146166555	exit 0, 0.3 s	holds

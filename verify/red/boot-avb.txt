@@ -1,0 +1,1 @@
+FAIL - KitchenError: Not a boot, vendor_boot, or vbmeta image

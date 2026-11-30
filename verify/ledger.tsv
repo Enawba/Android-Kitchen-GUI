@@ -1,0 +1,7 @@
+id	kind	property	covers	covers_hash	command	level	red	status	checked_at	commit	ran_hash
+f2fs-read	postcondition	F2fsReader reads inline/block files and xattrs matching written bytes	kitchen/f2fs.py	4e3b431ad2327576	python tests/new_features_test.py	sampled	verify/red/f2fs-read.txt	holds	2026-11-30T19:51:05Z	0633628	4e3b431ad2327576
+delta-ota	postcondition	Payload delta ops reconstruct target partition byte-for-byte	kitchen/payload.py	ae9e03df8afcba78	python tests/new_features_test.py	sampled	verify/red/delta-ota.txt	holds	2026-11-30T19:51:05Z	0633628	ae9e03df8afcba78
+boot-avb	precondition	inspect_boot_image bounds-checks headers and unpacks sections safely	kitchen/bootimg.py	fabb2e2b436fefbd	python tests/new_features_test.py	sampled	verify/red/boot-avb.txt	holds	2026-11-30T19:51:05Z	0633628	fabb2e2b436fefbd
+ws-diff	postcondition	diff_workspaces partitions APK and prop changes accurately	kitchen/diff.py	9f849b95d5f630c8	python tests/new_features_test.py	sampled	verify/red/ws-diff.txt	holds	2026-11-30T19:51:05Z	0633628	9f849b95d5f630c8
+magisk-zip	invariant	build_magisk_module writes valid module.prop and sanitized paths	kitchen/magisk.py,kitchen/util.py	44c7b4588748f3e9	python tests/new_features_test.py	sampled	verify/red/magisk-zip.txt	holds	2026-11-30T19:51:06Z	0633628	44c7b4588748f3e9
+vendor-fmt	precondition	UPDATE.APP unpacks cleanly and encrypted ozip/ofp raises KitchenError	kitchen/vendor_formats.py	4900a10146166555	python tests/new_features_test.py	sampled	verify/red/vendor-fmt.txt	holds	2026-11-30T19:51:06Z	0633628	4900a10146166555

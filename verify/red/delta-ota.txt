@@ -1,0 +1,1 @@
+FAIL - KitchenError: Not a payload.bin (CrAU magic missing)
