@@ -83,9 +83,13 @@ class App(tk.Tk):
         self._build_menu()
         self._build_ui()
         self._load_settings()
+        from .gui_extras import apply_theme, enable_win_drop
+        apply_theme(self, self.v_theme.get())
+        enable_win_drop(self, self._on_drop_file)
         self.protocol("WM_DELETE_WINDOW", self._on_close)
         self.after(100, self._poll)
-        self._log(f"{APP_NAME} {__version__} ready. Choose a firmware file or folder, then click "
+        self.after(300, self._refresh_device)
+        self._log(f"{APP_NAME} {__version__} ready. Choose or drop a firmware file/folder, then click "
                   "'Scan firmware'.", "head")
 
     # ------------------------------------------------------------------ setup
@@ -102,6 +106,9 @@ class App(tk.Tk):
     def _build_vars(self):
         self.v_fw = tk.StringVar()
         self.v_ws = tk.StringVar()
+        self.v_basedir = tk.StringVar()
+        self.v_theme = tk.StringVar(value="light")
+        self.v_device = tk.StringVar(value="Device: checking...")
         self.v_apks = tk.BooleanVar(value=True)
         self.v_apex = tk.BooleanVar(value=False)
         self.v_jars = tk.BooleanVar(value=False)
@@ -115,6 +122,15 @@ class App(tk.Tk):
         self.v_status = tk.StringVar(value="Idle")
         self.v_filter = tk.StringVar()
         self.v_filter.trace_add("write", lambda *a: self._refresh_apks())
+        self.v_browse_img = tk.StringVar()
+        self.v_browse_filter = tk.StringVar()
+        self.v_browse_filter.trace_add("write", lambda *a: self._refresh_browse_tree())
+        self.v_cmp_old = tk.StringVar()
+        self.v_cmp_new = tk.StringVar()
+        self.v_boot_img = tk.StringVar()
+        self._browse_reader = None
+        self._browse_entries = []
+        self._last_diff = None
 
     def _build_menu(self):
         m = tk.Menu(self)
@@ -126,6 +142,10 @@ class App(tk.Tk):
         fm.add_separator()
         fm.add_command(label="Exit", command=self._on_close)
         m.add_cascade(label="File", menu=fm)
+        vm = tk.Menu(m, tearoff=0)
+        vm.add_command(label="Toggle Dark / Light Theme", command=self._toggle_theme)
+        vm.add_command(label="Refresh Connected Device (ADB/Fastboot)", command=self._refresh_device)
+        m.add_cascade(label="View", menu=vm)
         hm = tk.Menu(m, tearoff=0)
         hm.add_command(label="Supported formats", command=self._show_formats)
         hm.add_command(label="About", command=self._about)
@@ -167,7 +187,9 @@ class App(tk.Tk):
         self.btn_flash = ttk.Button(bottom, text="Build flash script", command=self._build_flash,
                                     state="disabled")
         self.btn_flash.pack(side="right", padx=(0, 6))
-        ttk.Label(bottom, textvariable=self.v_status, width=32, anchor="w").pack(side="right", padx=8)
+        ttk.Label(bottom, textvariable=self.v_status, width=28, anchor="w").pack(side="right", padx=6)
+        ttk.Button(bottom, text="Theme", command=self._toggle_theme).pack(side="left", padx=(0, 6))
+        ttk.Button(bottom, textvariable=self.v_device, command=self._refresh_device).pack(side="left", padx=(0, 8))
         self.pbar = ttk.Progressbar(bottom, mode="determinate", maximum=1000, length=80)
         self.pbar.pack(side="left", fill="x", expand=True)
 
@@ -179,6 +201,9 @@ class App(tk.Tk):
         self._build_partitions_tab()
         self._build_options_tab()
         self._build_apks_tab()
+        self._build_browse_tab()
+        self._build_compare_tab()
+        self._build_boot_tab()
 
         logf = ttk.LabelFrame(pane, text=" Log ", padding=4)
         pane.add(logf, weight=2)
@@ -262,6 +287,12 @@ class App(tk.Tk):
         ttk.Checkbutton(left, text="Write firmware partitions to both slots (A and B)",
                         variable=self.v_bothslots).pack(anchor="w")
         ttk.Separator(left).pack(fill="x", pady=10)
+        ttk.Label(left, text="Incremental (delta) OTA base images", style="Title.TLabel").pack(anchor="w", pady=(0, 4))
+        bdir_row = ttk.Frame(left)
+        bdir_row.pack(fill="x")
+        ttk.Entry(bdir_row, textvariable=self.v_basedir, width=28).pack(side="left", fill="x", expand=True)
+        ttk.Button(bdir_row, text="...", width=3, command=self._pick_basedir).pack(side="left", padx=(4, 0))
+        ttk.Separator(left).pack(fill="x", pady=10)
         ttk.Label(left, justify="left", foreground="#555", font=("Consolas", 9), text=(
             "Output layout in the workspace:\n"
             "  apks\\<partition>\\...        collected APKs\n"
@@ -295,27 +326,127 @@ class App(tk.Tk):
         self.lbl_apkcount = ttk.Label(bar, text="")
         self.lbl_apkcount.pack(side="left", padx=6)
         ttk.Button(bar, text="Open APK list (CSV)", command=self._open_csv).pack(side="right")
+        ttk.Button(bar, text="Export Magisk Module...", command=self._export_magisk).pack(side="right", padx=4)
         ttk.Button(bar, text="Open APKs folder",
                    command=lambda: open_in_explorer(os.path.join(self.v_ws.get(), "apks"))
                    ).pack(side="right", padx=4)
         ttk.Button(bar, text="Open configs folder",
                    command=lambda: open_in_explorer(os.path.join(self.v_ws.get(), "configs"))
                    ).pack(side="right")
+        pw = ttk.Panedwindow(f, orient="vertical")
+        pw.pack(fill="both", expand=True)
+        top_f = ttk.Frame(pw)
+        pw.add(top_f, weight=3)
         cols = ("part", "package", "version", "sdk", "priv", "size", "path")
-        tv = ttk.Treeview(f, columns=cols, show="headings")
+        tv = ttk.Treeview(top_f, columns=cols, show="headings", selectmode="extended")
         for c, t, w, anchor in [("part", "Partition", 90, "w"), ("package", "Package", 260, "w"),
                                 ("version", "Version", 140, "w"), ("sdk", "min/target", 80, "center"),
                                 ("priv", "Priv", 40, "center"), ("size", "Size", 80, "e"),
                                 ("path", "Path in firmware", 420, "w")]:
             tv.heading(c, text=t, command=lambda c=c: self._sort_apks(c))
             tv.column(c, width=w, anchor=anchor, stretch=(c in ("path", "package")))
-        sb = ttk.Scrollbar(f, command=tv.yview)
+        sb = ttk.Scrollbar(top_f, command=tv.yview)
         tv.configure(yscrollcommand=sb.set)
         tv.pack(side="left", fill="both", expand=True)
         sb.pack(side="right", fill="y")
         tv.bind("<Double-1>", self._apk_open)
+        tv.bind("<<TreeviewSelect>>", self._apk_select)
         self.tv_apks = tv
         self._apk_sort = ("part", False)
+
+        det_f = ttk.LabelFrame(pw, text=" APK Inspector (permissions, ABIs, signing) ", padding=4)
+        pw.add(det_f, weight=1)
+        self.txt_apk_detail = tk.Text(det_f, height=6, wrap="word", font=("Consolas", 9),
+                                      state="disabled", relief="flat")
+        det_sb = ttk.Scrollbar(det_f, command=self.txt_apk_detail.yview)
+        self.txt_apk_detail.configure(yscrollcommand=det_sb.set)
+        self.txt_apk_detail.pack(side="left", fill="both", expand=True)
+        det_sb.pack(side="right", fill="y")
+
+    def _build_browse_tab(self):
+        f = ttk.Frame(self.nb, padding=6)
+        self.nb.add(f, text="  Browse  ")
+        bar = ttk.Frame(f)
+        bar.pack(fill="x", pady=(0, 6))
+        ttk.Label(bar, text="Image:").pack(side="left")
+        ttk.Entry(bar, textvariable=self.v_browse_img, width=42).pack(side="left", padx=6, fill="x", expand=True)
+        ttk.Button(bar, text="Open .img...", command=self._pick_browse_img).pack(side="left")
+        ttk.Label(bar, text="Search:").pack(side="left", padx=(10, 4))
+        ttk.Entry(bar, textvariable=self.v_browse_filter, width=22).pack(side="left")
+        ttk.Button(bar, text="Extract file...", command=self._browse_extract_one).pack(side="right", padx=(6, 0))
+
+        pw = ttk.Panedwindow(f, orient="horizontal")
+        pw.pack(fill="both", expand=True)
+        left = ttk.Frame(pw)
+        pw.add(left, weight=3)
+        cols = ("path", "type", "size", "mode", "owner", "selinux")
+        tv = ttk.Treeview(left, columns=cols, show="headings", selectmode="browse")
+        for c, t, w, a in [("path", "Path", 340, "w"), ("type", "Type", 60, "center"),
+                           ("size", "Size", 80, "e"), ("mode", "Mode", 65, "center"),
+                           ("owner", "UID:GID", 80, "center"), ("selinux", "SELinux", 200, "w")]:
+            tv.heading(c, text=t)
+            tv.column(c, width=w, anchor=a, stretch=(c in ("path", "selinux")))
+        sb = ttk.Scrollbar(left, command=tv.yview)
+        tv.configure(yscrollcommand=sb.set)
+        tv.pack(side="left", fill="both", expand=True)
+        sb.pack(side="right", fill="y")
+        tv.bind("<<TreeviewSelect>>", self._browse_preview)
+        self.tv_browse = tv
+
+        right = ttk.LabelFrame(pw, text=" File Preview ", padding=4)
+        pw.add(right, weight=2)
+        self.txt_browse_preview = tk.Text(right, wrap="none", font=("Consolas", 9),
+                                          state="disabled", relief="flat")
+        psb = ttk.Scrollbar(right, command=self.txt_browse_preview.yview)
+        self.txt_browse_preview.configure(yscrollcommand=psb.set)
+        self.txt_browse_preview.pack(side="left", fill="both", expand=True)
+        psb.pack(side="right", fill="y")
+
+    def _build_compare_tab(self):
+        f = ttk.Frame(self.nb, padding=6)
+        self.nb.add(f, text="  Compare  ")
+        top = ttk.Frame(f)
+        top.pack(fill="x", pady=(0, 6))
+        ttk.Label(top, text="Old workspace:").grid(row=0, column=0, sticky="w")
+        ttk.Entry(top, textvariable=self.v_cmp_old).grid(row=0, column=1, sticky="ew", padx=6)
+        ttk.Button(top, text="Browse...", command=lambda: self._pick_cmp_dir(self.v_cmp_old)).grid(row=0, column=2)
+        ttk.Label(top, text="New workspace:").grid(row=1, column=0, sticky="w", pady=(4, 0))
+        ttk.Entry(top, textvariable=self.v_cmp_new).grid(row=1, column=1, sticky="ew", padx=6, pady=(4, 0))
+        ttk.Button(top, text="Browse...", command=lambda: self._pick_cmp_dir(self.v_cmp_new)).grid(row=1, column=2, pady=(4, 0))
+        top.columnconfigure(1, weight=1)
+        btns = ttk.Frame(top)
+        btns.grid(row=0, column=3, rowspan=2, padx=(10, 0), sticky="ns")
+        ttk.Button(btns, text="Compare", style="Accent.TButton", command=self._run_compare).pack(side="left", padx=2)
+        ttk.Button(btns, text="Export MD...", command=lambda: self._export_diff("md")).pack(side="left", padx=2)
+        ttk.Button(btns, text="Export CSV...", command=lambda: self._export_diff("csv")).pack(side="left", padx=2)
+
+        cols = ("kind", "status", "target", "key", "old", "new")
+        tv = ttk.Treeview(f, columns=cols, show="headings")
+        for c, t, w in [("kind", "Kind", 70), ("status", "Status", 80), ("target", "Partition / File", 180),
+                        ("key", "Package / Key", 240), ("old", "Old", 180), ("new", "New", 180)]:
+            tv.heading(c, text=t)
+            tv.column(c, width=w, stretch=(c in ("key", "old", "new")))
+        sb = ttk.Scrollbar(f, command=tv.yview)
+        tv.configure(yscrollcommand=sb.set)
+        tv.pack(side="left", fill="both", expand=True)
+        sb.pack(side="right", fill="y")
+        self.tv_compare = tv
+
+    def _build_boot_tab(self):
+        f = ttk.Frame(self.nb, padding=6)
+        self.nb.add(f, text="  Boot / AVB  ")
+        bar = ttk.Frame(f)
+        bar.pack(fill="x", pady=(0, 6))
+        ttk.Label(bar, text="Boot / Vendor_boot / VBMeta image:").pack(side="left")
+        ttk.Entry(bar, textvariable=self.v_boot_img).pack(side="left", fill="x", expand=True, padx=6)
+        ttk.Button(bar, text="Open...", command=self._pick_boot_img).pack(side="left")
+        ttk.Button(bar, text="Inspect", style="Accent.TButton", command=self._inspect_boot).pack(side="left", padx=6)
+        ttk.Button(bar, text="Unpack sections...", command=self._unpack_boot).pack(side="left")
+        self.txt_boot = tk.Text(f, wrap="word", font=("Consolas", 10), state="disabled", relief="flat")
+        sb = ttk.Scrollbar(f, command=self.txt_boot.yview)
+        self.txt_boot.configure(yscrollcommand=sb.set)
+        self.txt_boot.pack(side="left", fill="both", expand=True)
+        sb.pack(side="right", fill="y")
 
     # ------------------------------------------------------------------ settings
     def _load_settings(self):
@@ -336,8 +467,8 @@ class App(tk.Tk):
             self.txt_patterns.insert("1.0", s["patterns"])
 
     def _save_settings(self):
-        names = ["fw", "ws", "apks", "apex", "jars", "apkinfo", "configs", "full", "meta",
-                 "keep", "imgonly", "bothslots"]
+        names = ["fw", "ws", "basedir", "theme", "apks", "apex", "jars", "apkinfo", "configs",
+                 "full", "meta", "keep", "imgonly", "bothslots"]
         data = {"vars": {n: getattr(self, "v_" + n).get() for n in names},
                 "patterns": self.txt_patterns.get("1.0", "end").strip()}
         try:
@@ -535,7 +666,8 @@ class App(tk.Tk):
 
         def work(job):
             os.makedirs(ws, exist_ok=True)
-            sc = Scanner(ws, job)
+            bdir = self.v_basedir.get().strip() or None
+            sc = Scanner(ws, job, base_dir=bdir)
             items = sc.scan(fw)
             return items, sc.ota_metadata
 
@@ -710,6 +842,264 @@ class App(tk.Tk):
             if tags:
                 open_in_explorer(tags[0], select=True)
 
+    def _apk_select(self, _event):
+        iid = self.tv_apks.focus()
+        if not iid:
+            return
+        tags = self.tv_apks.item(iid, "tags")
+        if not tags or not os.path.isfile(tags[0]):
+            return
+        from .apkinfo import apk_details
+        d = apk_details(tags[0])
+        lines = [
+            f"File: {tags[0]}",
+            f"Package: {d.get('package', '?')}   Version: {d.get('versionName', '')} ({d.get('versionCode', '')})",
+            f"SDK: min={d.get('minSdkVersion', '?')} target={d.get('targetSdkVersion', '?')}   "
+            f"ABIs: {', '.join(d.get('abis') or []) or 'none'}   v2/v3 Sig: {'yes' if d.get('has_v2_sig') else 'no'}",
+        ]
+        for c in d.get("certs") or []:
+            lines.append(f"Cert {c['name']}: sha256={c['sha256']}")
+        perms = d.get("permissions") or []
+        lines.append(f"Permissions ({len(perms)}): " + (", ".join(perms[:20]) + (" ..." if len(perms) > 20 else "") if perms else "none"))
+        self.txt_apk_detail.configure(state="normal")
+        self.txt_apk_detail.delete("1.0", "end")
+        self.txt_apk_detail.insert("1.0", "\n".join(lines))
+        self.txt_apk_detail.configure(state="disabled")
+
+    def _export_magisk(self):
+        sel_ids = self.tv_apks.selection()
+        if not sel_ids:
+            sel_ids = self.tv_apks.get_children()
+        apks = []
+        for iid in sel_ids:
+            vals = self.tv_apks.item(iid, "values")
+            tags = self.tv_apks.item(iid, "tags")
+            if tags and os.path.isfile(tags[0]):
+                part = vals[0] if vals else ""
+                rel = vals[6] if len(vals) > 6 else ""
+                hint = f"{part}/{rel}".strip("/")
+                apks.append((tags[0], hint))
+        if not apks:
+            messagebox.showinfo(APP_NAME, "No APKs to export.")
+            return
+        out = filedialog.asksaveasfilename(
+            title="Save Magisk/KernelSU module zip",
+            defaultextension=".zip",
+            initialfile="kitchen_apks_module.zip",
+            filetypes=[("Zip archive", "*.zip")],
+        )
+        if not out:
+            return
+        from .magisk import build_magisk_module
+        build_magisk_module(apks, out)
+        self._log(f"Magisk module exported ({len(apks)} APKs): {out}", "ok")
+        messagebox.showinfo(APP_NAME, f"Magisk module saved ({len(apks)} APKs):\n{out}")
+
+    # ------------------------------------------------------------------ Image Browser
+    def _pick_browse_img(self):
+        p = filedialog.askopenfilename(title="Open ext4 / EROFS / F2FS image",
+                                       filetypes=[("Image files", "*.img *.ext4"), ("All files", "*.*")])
+        if not p:
+            return
+        self.v_browse_img.set(os.path.normpath(p))
+        self._load_browse_img(p)
+
+    def _load_browse_img(self, path: str):
+        from .fsbase import open_fs
+        try:
+            if self._browse_reader is not None:
+                self._browse_reader.close()
+            r = open_fs(path)
+            self._browse_reader = r
+            entries = []
+            for ent in r.walk():
+                if not ent.path:
+                    continue
+                xa = r.xattrs(ent)
+                sel = xa.get("security.selinux", "")
+                entries.append((ent, sel))
+            self._browse_entries = entries
+            self._refresh_browse_tree()
+            self._log(f"Opened {os.path.basename(path)} [{r.fs_type}]: {len(entries)} entries", "ok")
+        except Exception as e:
+            messagebox.showerror(APP_NAME, f"Could not open image:\n{e}")
+
+    def _refresh_browse_tree(self):
+        tv = self.tv_browse
+        tv.delete(*tv.get_children())
+        flt = self.v_browse_filter.get().lower().strip()
+        for idx, (ent, sel) in enumerate(self._browse_entries):
+            if flt and flt not in ent.path.lower():
+                continue
+            kind = "dir" if ent.is_dir else ("link" if ent.is_link else "file")
+            tv.insert("", "end", iid=f"b{idx}", values=(
+                ent.path, kind, "" if ent.is_dir else human(ent.size),
+                f"{ent.mode & 0o7777:04o}", f"{ent.uid}:{ent.gid}", sel))
+
+    def _browse_preview(self, _event):
+        iid = self.tv_browse.focus()
+        if not iid or not self._browse_reader:
+            return
+        idx = int(iid[1:])
+        ent, _sel = self._browse_entries[idx]
+        text = ""
+        if ent.is_dir:
+            text = f"[directory] {ent.path}"
+        elif ent.is_link:
+            text = f"-> {self._browse_reader.readlink(ent)}"
+        elif ent.size > 512 * 1024:
+            text = f"[binary/large file: {human(ent.size)} - use 'Extract file...' to save]"
+        else:
+            raw = self._browse_reader.read_bytes(ent)
+            if b"\x00" in raw[:1024]:
+                text = f"[binary file: {len(raw)} bytes]"
+            else:
+                text = raw.decode("utf-8", "replace")
+        self.txt_browse_preview.configure(state="normal")
+        self.txt_browse_preview.delete("1.0", "end")
+        self.txt_browse_preview.insert("1.0", text)
+        self.txt_browse_preview.configure(state="disabled")
+
+    def _browse_extract_one(self):
+        iid = self.tv_browse.focus()
+        if not iid or not self._browse_reader:
+            return
+        idx = int(iid[1:])
+        ent, _ = self._browse_entries[idx]
+        if not ent.is_file:
+            messagebox.showinfo(APP_NAME, "Select a regular file to extract.")
+            return
+        out = filedialog.asksaveasfilename(title="Save extracted file",
+                                         initialfile=os.path.basename(ent.path))
+        if not out:
+            return
+        with open(out, "wb") as f:
+            self._browse_reader.write_file(ent, f)
+        self._log(f"Extracted {ent.path} -> {out}", "ok")
+
+    # ------------------------------------------------------------------ Compare
+    def _pick_cmp_dir(self, var: tk.StringVar):
+        p = filedialog.askdirectory(title="Select extracted workspace folder")
+        if p:
+            var.set(os.path.normpath(p))
+
+    def _run_compare(self):
+        old_ws, new_ws = self.v_cmp_old.get().strip(), self.v_cmp_new.get().strip()
+        if not os.path.isdir(old_ws) or not os.path.isdir(new_ws):
+            messagebox.showwarning(APP_NAME, "Choose two existing workspace folders to compare.")
+            return
+        from .diff import diff_workspaces
+        d = diff_workspaces(old_ws, new_ws)
+        self._last_diff = d
+        tv = self.tv_compare
+        tv.delete(*tv.get_children())
+        for a in d.apks:
+            tv.insert("", "end", values=("apk", a.status, a.partition, a.key, a.old_version, a.new_version))
+        for fn, k, ov, nv in d.prop_changes:
+            tv.insert("", "end", values=("prop", "modified", fn, k, ov, nv))
+        for c in d.configs:
+            tv.insert("", "end", values=("config", c.status, c.path, "", "", c.detail))
+        for p, osz, nsz in d.part_sizes:
+            tv.insert("", "end", values=("image", "resized", p, "size", human(osz), human(nsz)))
+        self._log(f"Compare complete: {len(d.apks)} APK, {len(d.prop_changes)} prop, {len(d.configs)} config diffs", "ok")
+
+    def _export_diff(self, fmt: str):
+        if not self._last_diff:
+            messagebox.showinfo(APP_NAME, "Run a comparison first.")
+            return
+        ext = ".csv" if fmt == "csv" else ".md"
+        out = filedialog.asksaveasfilename(title="Export diff report", defaultextension=ext,
+                                         initialfile=f"firmware_diff{ext}")
+        if not out:
+            return
+        from .diff import format_diff_markdown, write_diff_csv
+        if fmt == "csv":
+            write_diff_csv(self._last_diff, out)
+        else:
+            with open(out, "w", encoding="utf-8") as f:
+                f.write(format_diff_markdown(self._last_diff))
+        self._log(f"Diff exported: {out}", "ok")
+
+    # ------------------------------------------------------------------ Boot / AVB
+    def _pick_boot_img(self):
+        p = filedialog.askopenfilename(title="Select boot / vendor_boot / vbmeta image",
+                                       filetypes=[("Image files", "*.img *.bin"), ("All files", "*.*")])
+        if p:
+            self.v_boot_img.set(os.path.normpath(p))
+            self._inspect_boot()
+
+    def _inspect_boot(self):
+        p = self.v_boot_img.get().strip()
+        if not p or not os.path.isfile(p):
+            messagebox.showwarning(APP_NAME, "Select an existing boot/vendor_boot/vbmeta image.")
+            return
+        from .bootimg import inspect_boot_image
+        try:
+            info = inspect_boot_image(p)
+            lines = [
+                f"File: {p}",
+                f"Type: {info.kind}   Header v{info.header_version}   Page size: {info.page_size}",
+            ]
+            if info.os_version:
+                lines.append(f"OS Version: {info.os_version}   Patch level: {info.patch_level}")
+            if info.cmdline:
+                lines.append(f"Cmdline: {info.cmdline}")
+            for k, v in info.fields.items():
+                lines.append(f"{k}: {v}")
+            if info.sections:
+                lines.append("\nSections:")
+                for s in info.sections:
+                    lines.append(f"  - {s.name:16} {human(s.size):>10}  @ 0x{s.offset:x}")
+            if info.descriptors:
+                lines.append("\nAVB Descriptors:")
+                for d in info.descriptors:
+                    lines.append(f"  - {d}")
+            self.txt_boot.configure(state="normal")
+            self.txt_boot.delete("1.0", "end")
+            self.txt_boot.insert("1.0", "\n".join(lines))
+            self.txt_boot.configure(state="disabled")
+        except Exception as e:
+            messagebox.showerror(APP_NAME, str(e))
+
+    def _unpack_boot(self):
+        p = self.v_boot_img.get().strip()
+        if not p or not os.path.isfile(p):
+            return
+        out = filedialog.askdirectory(title="Select output folder for unpacked boot sections")
+        if not out:
+            return
+        from .bootimg import unpack_boot_image
+        try:
+            info, files = unpack_boot_image(p, out)
+            self._log(f"Unpacked {info.kind}: {len(files)} sections -> {out}", "ok")
+            messagebox.showinfo(APP_NAME, f"Unpacked {len(files)} sections to:\n{out}")
+        except Exception as e:
+            messagebox.showerror(APP_NAME, str(e))
+
+    # ------------------------------------------------------------------ Theme, Drop, Device, BaseDir
+    def _pick_basedir(self):
+        p = filedialog.askdirectory(title="Select base partition images folder (for delta OTAs)")
+        if p:
+            self.v_basedir.set(os.path.normpath(p))
+
+    def _toggle_theme(self):
+        nxt = "dark" if self.v_theme.get() == "light" else "light"
+        self.v_theme.set(nxt)
+        from .gui_extras import apply_theme
+        apply_theme(self, nxt)
+        self._save_settings()
+
+    def _on_drop_file(self, path: str):
+        self._set_fw(path)
+        self._log(f"Dropped: {path}", "head")
+
+    def _refresh_device(self):
+        def probe():
+            from .gui_extras import query_connected_device
+            txt, _ok = query_connected_device()
+            self.after(0, lambda: self.v_device.set(txt))
+        threading.Thread(target=probe, daemon=True).start()
+
     def _open_csv(self):
         p = os.path.join(self.v_ws.get(), "apk_list.csv")
         if os.path.exists(p):
@@ -723,14 +1113,15 @@ class App(tk.Tk):
             "Firmware packages\n"
             "  - Samsung: AP_*.tar.md5 / *.tar (+ .lz4 images)\n"
             "  - Xiaomi / Redmi fastboot ROM: .tgz / .tar.gz\n"
-            "  - A/B OTA & recovery ROMs: .zip with payload.bin (full OTA)\n"
+            "  - A/B OTA & recovery ROMs: .zip with payload.bin (full or delta with base images)\n"
             "  - Older OTA ROMs: .zip with *.new.dat(.br) + *.transfer.list\n"
             "  - Pixel factory images: .zip (nested image-*.zip)\n"
             "  - Motorola: *_sparsechunk.N\n"
+            "  - Huawei: UPDATE.APP\n"
             "  - Any extracted folder with .img files\n\n"
-            "Images: sparse, raw, lz4, super.img (dynamic partitions)\n"
-            "Filesystems: ext4, EROFS (lz4 / lzma / deflate / zstd)\n\n"
-            "Not supported: incremental OTAs, F2FS, Huawei UPDATE.APP, encrypted firmware."))
+            "Images: sparse, raw, lz4, super.img, boot/init_boot/vendor_boot, vbmeta\n"
+            "Filesystems: ext4, EROFS (lz4/lzma/deflate/zstd), F2FS (read-only)\n\n"
+            "Not supported: encrypted .ozip/.ofp without keys, PUFFDIFF/ZUCCHINI delta ops."))
 
     def _about(self):
         messagebox.showinfo(APP_NAME, (

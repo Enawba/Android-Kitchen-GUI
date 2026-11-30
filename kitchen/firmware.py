@@ -25,7 +25,7 @@ INTERESTING = {
     "optics", "mi_ext", "hw_product", "version", "preas", "preavs", "india", "carrier",
     "odm_ext", "vendor_ext", "product_h", "system_other", "reserve", "oplus_product",
 }
-FS_KINDS = {"ext4", "erofs"}
+FS_KINDS = {"ext4", "erofs", "f2fs"}
 
 IMAGE_NAME_RE = re.compile(
     r"(\.img(\.ext4)?(\.lz4)?|\.ext4(\.lz4)?|\.lz4|_sparsechunk\.\d+|\.img\.\d+|^payload\.bin)$",
@@ -333,8 +333,8 @@ class SuperSource(Source):
 
 
 class PayloadSource(Source):
-    def __init__(self, path, member=None, origin=""):
-        self.path, self.member = path, member
+    def __init__(self, path, member=None, origin="", base_dir: str | None = None):
+        self.path, self.member, self.base_dir = path, member, base_dir
         self.origin = origin or os.path.basename(path)
         p = Payload(path, member)
         self.parts = [(pu.name, pu.size, p.is_incremental(pu)) for pu in p.partitions]
@@ -342,8 +342,9 @@ class PayloadSource(Source):
         p.close()
 
     def items(self):
-        return [Item(n, s, "payload" + (" (delta!)" if inc else ""),
-                     f"{self.origin} > {n}", self, n, is_interesting(n) and not inc,
+        return [Item(n, s, "payload" + (" (delta)" if inc else ""),
+                     f"{self.origin} > {n}", self, n,
+                     is_interesting(n) and (not inc or bool(self.base_dir)),
                      logical=(n in self.dynamic) if self.dynamic else None)
                 for n, s, inc in self.parts]
 
@@ -355,11 +356,28 @@ class PayloadSource(Source):
                 if pu.name in keys:
                     out = os.path.join(outdir, pu.name + ".img")
                     job.log(f"payload.bin -> {pu.name}.img ({human(pu.size)})")
-                    p.extract(pu, out, job)
+                    p.extract(pu, out, job, base_dir=self.base_dir)
                     res.append((pu.name, out))
         finally:
             p.close()
         return res
+
+
+class UpdateAppSource(Source):
+    def __init__(self, path: str, origin: str = ""):
+        from .vendor_formats import scan_update_app
+        self.path = path
+        self.origin = origin or os.path.basename(path)
+        self.entries = scan_update_app(path)
+
+    def items(self):
+        return [Item(e.name, e.size, "update.app", f"{self.origin} > {e.name}",
+                     self, e.name, is_interesting(e.name))
+                for e in self.entries]
+
+    def extract(self, keys, outdir, job):
+        from .vendor_formats import extract_update_app
+        return extract_update_app(self.path, list(keys), outdir, job)
 
 
 class SdatSource(Source):
@@ -385,9 +403,10 @@ class SdatSource(Source):
 
 # ----------------------------------------------------------------------------- scanning
 class Scanner:
-    def __init__(self, workdir: str, job):
+    def __init__(self, workdir: str, job, base_dir: str | None = None):
         self.workdir = workdir
         self.job = job
+        self.base_dir = base_dir
         self.sources: list[Source] = []
         self.unpack_dir = os.path.join(workdir, "_firmware")
         self.ota_metadata: dict = {}   # META-INF/com/android/metadata of an OTA zip
@@ -431,6 +450,14 @@ class Scanner:
             container=d)
 
     def scan_file(self, path: str):
+        from .vendor_formats import check_oppo_encrypted, is_update_app
+        oppo_err = check_oppo_encrypted(path)
+        if oppo_err:
+            raise KitchenError(oppo_err)
+        if is_update_app(path):
+            self.job.log(f"Scanning {os.path.basename(path)} [update.app]")
+            self.sources.append(UpdateAppSource(path))
+            return
         with open(path, "rb") as f:
             head = f.read(8192)
         kind = classify_file_head(head)
@@ -443,7 +470,7 @@ class Scanner:
         if kind in ("gzip", "xz") or low.endswith((".tgz", ".tar.gz", ".tar.xz", ".tar.bz2", ".txz")):
             return self.scan_compressed_tar(path)
         if kind == "payload":
-            self.sources.append(PayloadSource(path))
+            self.sources.append(PayloadSource(path, base_dir=self.base_dir))
             return
         self.scan_image(FileOpener(path), part_name(path))
 
@@ -462,10 +489,11 @@ class Scanner:
             if os.path.basename(i.filename) == "payload.bin":
                 if i.compress_type == zipfile.ZIP_STORED:
                     self.sources.append(PayloadSource(path, i.filename,
-                                                      f"{os.path.basename(path)} > payload.bin"))
+                                                      f"{os.path.basename(path)} > payload.bin",
+                                                      base_dir=self.base_dir))
                 else:
                     out = self._extract_member_zip(path, i)
-                    self.sources.append(PayloadSource(out))
+                    self.sources.append(PayloadSource(out, base_dir=self.base_dir))
         members = []
         for i in infos:
             if SKIP_RE.search(i.filename) or os.path.basename(i.filename) == "payload.bin":
@@ -559,7 +587,10 @@ class Scanner:
                     self.scan_file(nested_extract(rel))
                 continue
             if low == "payload.bin" and isinstance(op, FileOpener):
-                self.sources.append(PayloadSource(op.path))
+                self.sources.append(PayloadSource(op.path, base_dir=self.base_dir))
+                continue
+            if low == "update.app" and isinstance(op, FileOpener):
+                self.sources.append(UpdateAppSource(op.path))
                 continue
             if IMAGE_NAME_RE.search(low):
                 try:

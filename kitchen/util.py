@@ -15,6 +15,16 @@ class KitchenError(Exception):
     """A user-facing error (bad / unsupported input)."""
 
 
+def safe_join(base_dir: str, rel_path: str) -> str:
+    """Join rel_path under base_dir, rejecting path traversal outside base_dir."""
+    base = os.path.abspath(base_dir)
+    clean = rel_path.replace("\\", "/").lstrip("/")
+    target = os.path.abspath(os.path.join(base, clean))
+    if os.path.commonpath([base, target]) != base:
+        raise KitchenError(f"Unsafe path escapes target directory: {rel_path}")
+    return target
+
+
 class Job:
     """Carries logging, progress and cancellation between worker code and the GUI.
 
