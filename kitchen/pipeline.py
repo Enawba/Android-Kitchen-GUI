@@ -83,7 +83,7 @@ def run(items: list[Item], workspace: str, opts: ExtractOptions, job,
     for name, path, created in images:
         job.check()
         kind = sniff_fs(path)
-        if kind not in ("ext4", "erofs"):
+        if kind not in ("ext4", "erofs", "f2fs"):
             job.log(f"[{name}] {kind} image - no filesystem to extract (image kept)", "warn")
             continue
         try:

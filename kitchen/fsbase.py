@@ -81,5 +81,8 @@ def open_fs(path: str) -> FsReader:
     if kind == "erofs":
         from .erofs import ErofsReader
         return ErofsReader(path)
+    if kind == "f2fs":
+        from .f2fs import F2fsReader
+        return F2fsReader(path)
     from .util import KitchenError
     raise KitchenError(f"Unsupported filesystem ({kind or 'unknown'})")
