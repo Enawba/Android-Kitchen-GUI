@@ -31,15 +31,23 @@ so it needs no WSL, Cygwin, root or extra binaries.
 | Older OTA ROMs | `.zip` with `system.new.dat.br` + `system.transfer.list` |
 | Google Pixel factory image | `.zip` (the nested `image-*.zip` is handled) |
 | Motorola | `super.img_sparsechunk.N`, `system.img_sparsechunk.N` |
+| Huawei | `UPDATE.APP` |
 | Anything already unpacked | a folder of `.img` files, or a single `.img` / `super.img` |
 
 * **Image layers:** lz4 → Android sparse → raw. `super.img` (dynamic partitions) is
   extracted in one streaming pass, without writing the multi-GB raw super to disk first.
-* **Filesystems:** ext4 (extents, indirect blocks, inline data, xattrs) and EROFS (plain,
+* **Filesystems:** ext4 (extents, indirect blocks, inline data, xattrs), EROFS (plain,
   inline, chunked, and compressed with LZ4 / LZMA / DEFLATE / Zstd, including big
-  pclusters, ztailpacking and fragments).
-* **Not supported:** incremental (delta) OTAs, F2FS, Huawei `UPDATE.APP`, encrypted
-  firmware such as some Oppo/Realme `.ozip` / `.ofp` files.
+  pclusters, ztailpacking and fragments), and **F2FS** (read-only: inline data/dentry,
+  direct/indirect nodes, xattrs).
+* **Boot & AVB images:** `boot.img` (v0–v4), `init_boot.img`, `vendor_boot.img` (v3–v4),
+  and `vbmeta.img` (`AVB0` descriptors) can be inspected and unpacked in the **Boot / AVB**
+  tab or via `--boot-info`.
+* **Incremental (delta) OTAs:** supported when a base partition images folder is provided
+  (`--base-dir` in CLI or in the **Options** tab) for `SOURCE_COPY`, `SOURCE_BSDIFF`, and
+  `BROTLI_BSDIFF` operations.
+* **Not supported:** encrypted firmware such as Oppo/Realme `.ozip` / `.ofp` without keys,
+  `PUFFDIFF`/`ZUCCHINI` delta ops.
 
 ## Output (in the workspace)
 
@@ -108,7 +116,10 @@ CLI: `python AndroidKitchen.py --cli <ota.zip> <workspace> --flash-script [--cur
 ## Command line
 
 ```
-python AndroidKitchen.py --cli <firmware> <workspace> [--list] [--all] [--parts system,vendor] [--full] [--keep-images]
+python AndroidKitchen.py --cli <firmware> <workspace> [--list] [--all] [--parts system,vendor] [--full] [--keep-images] [--base-dir <dir>]
+python AndroidKitchen.py --cli --diff <old_ws> <new_ws> [--diff-out report.md|diff.csv]
+python AndroidKitchen.py --cli --boot-info <boot_or_vbmeta.img> [--unpack-boot <out_dir>]
+python AndroidKitchen.py --cli --magisk-export <module.zip> --magisk-apks <apk1,apk2,...>
 ```
 
 ## Notes

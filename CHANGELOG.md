@@ -1,5 +1,24 @@
 # Changelog
 
+## 1.1.0 (2026-12-01)
+
+- **Added F2FS read-only reader** (`kitchen/f2fs.py`) supporting inline data/dentries,
+  direct/indirect node blocks, and xattrs (`fs_config` / `file_contexts`).
+- **Added incremental (delta) OTA support** in `kitchen/payload.py` (`SOURCE_COPY`,
+  `SOURCE_BSDIFF`, `BROTLI_BSDIFF`) via `--base-dir` or the Options tab.
+- **Added Huawei `UPDATE.APP` unpacker** and clear `.ozip` / `.ofp` encrypted container
+  detection (`kitchen/vendor_formats.py`).
+- **Added Browse tab** to inspect any ext4/EROFS/F2FS `.img` tree, metadata, and file
+  previews without a full dump.
+- **Added Compare tab & `--diff` CLI** (`kitchen/diff.py`) to diff two workspaces
+  (APKs, `build.prop`, configs, partition sizes) with Markdown/CSV export.
+- **Added Boot / AVB tab & `--boot-info` CLI** (`kitchen/bootimg.py`) to inspect and
+  unpack `boot.img`, `init_boot.img`, `vendor_boot.img`, and `vbmeta.img`.
+- **Enhanced APKs tab** with permissions, native ABIs, signing cert SHA-256 / v2-sig
+  inspection, and **Export Magisk Module...** (`kitchen/magisk.py`).
+- **GUI polish:** Light/Dark theme toggle, Windows drag-and-drop (`WM_DROPFILES`), and
+  live ADB/Fastboot connected-device status bar.
+
 ## 1.0.1 (2026-11-28)
 
 - **Fixed:** the *Build flash script*, *Extract selected* and *Cancel* buttons were cut
